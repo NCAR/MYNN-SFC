@@ -419,7 +419,7 @@ if ((sfc_z0_type < 0) .and. (lakemask < p5) .and. (xice <= zero)             &
     .and. (znt_wav > 1.0e-9_kind_phys .and. znt_wav < 1.0e-3_kind_phys)) then
     ! using wave model derived momentum roughness
     ! znt = 0.11_kind_phys*visc/ust + znt_wav
-    znt = 0.11_kind_phys*visc/max(ust,0.05_kind_phys) + znt_wav
+    znt = 0.11_kind_phys*visc/max(ust,0.005_kind_phys) + znt_wav
     if (redrag) then
         znt = max(min(znt, 3.17e-3_kind_phys),1.0e-07_kind_phys)
     else
