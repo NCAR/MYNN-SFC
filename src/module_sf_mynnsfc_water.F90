@@ -152,6 +152,7 @@ CONTAINS
        psix        , psit        , psix10      , psit2       , & !fm,fh,fm10,fh2: intent(inout)
        uoce        , voce        ,                             & !BWB: for current-relative flux calcs, intent(in)
        taux        , tauy        ,                             & !BWB: for current-relative flux calcs, intent(out)
+       znt_wav     , xice        , zt          ,               &
        !namelist configuration options
        spp_sfc     , sf_mynn_sfcflux_water     , isfflx      , &
        flag_restart,flag_cycle   , psi_opt     ,               &
@@ -201,12 +202,12 @@ real(kind_phys), intent(in) ::  u_1,v_1,u_2,v_2,qv_1,p_1,t_1,dz8w_1,dz8w_2
 real(kind_phys), intent(in) ::  tskin,tsurf,snowh
 real(kind_phys), intent(in) ::  rstoch_1
 real(kind_phys), intent(in) ::  uoce,voce    ! BWB: for current-relative flux calcs
-
+real(kind_phys), intent(in) ::  znt_wav,xice
 !-----------------------------
 !output
 !-----------------------------
 real(kind_phys), intent(out)::  u10,v10,th2,t2,q2
-real(kind_phys), intent(out)::  wstar
+real(kind_phys), intent(out)::  wstar,zt
 real(kind_phys), intent(out)::  taux,tauy    ! BWB: for current-relative flux calcs
 
 !-----------------------------
@@ -227,7 +228,6 @@ real(kind_phys), intent(inout):: ust,cm,rb,stress,                 &
                                  psix,psit,psix10,psit2
 real(kind_phys), intent(inout), optional ::                        &
                                  ck,cka,cd,cda
-
 !--------------------------------------------
 ! local variables
 !--------------------------------------------
@@ -259,7 +259,6 @@ real(kind_phys) ::   &
             gz10oz0, &    !log((10.+znt)/znt)
             gz10ozt, &    !log((10.+zt)/zt)
            zntstoch, &
-                 zt, &
                  zq, &
                psiq, &
               psiq2
@@ -415,7 +414,18 @@ visc=1.326e-5_kind_phys*(one + 6.542e-3_kind_phys*tc_1 + &
                           8.301e-6_kind_phys*tc_1*tc_1 - &
                       4.84e-9_kind_phys*tc_1*tc_1*tc_1)
 
-if (sfc_z0_type >= 0) then ! avoid calculation is using wave model
+! if limits come from the sfc_diff.f
+if ((sfc_z0_type < 0) .and. (lakemask < p5) .and. (xice <= zero)             &
+    .and. (znt_wav > 1.0e-9_kind_phys .and. znt_wav < 1.0e-3_kind_phys)) then
+    ! using wave model derived momentum roughness
+    ! znt = 0.11_kind_phys*visc/ust + znt_wav
+    znt = 0.11_kind_phys*visc/max(ust,0.005_kind_phys) + znt_wav
+    if (redrag) then
+        znt = max(min(znt, 3.17e-3_kind_phys),1.0e-07_kind_phys)
+    else
+        znt = max(min(znt,0.1_kind_phys), 1.0e-07_kind_phys)
+    endif
+else
    !--------------------------------------
    ! calculate z0 (znt)
    !--------------------------------------
@@ -1170,51 +1180,51 @@ end subroutine mynnsfc_water
  subroutine gfs_z0_wat(z0rl,ustar,wspd,z1,sfc_z0_type,redrag)
 
  real(kind_phys), intent(out)  :: z0rl
- real(kind_phys), intent(inout):: ustar
+ real(kind_phys), intent(in)   :: ustar
  real(kind_phys), intent(in)   :: wspd,z1
  logical, intent(in)           :: redrag
  integer, intent(in)           :: sfc_z0_type
- real(kind_phys)               :: z0,z0max,wind10m
- real(kind_phys), parameter    :: charnock = 0.014, z0s_max=.317e-2
+ real(kind_phys)               :: z0,wind10m
+ !real(kind_phys), parameter    :: charnock = 0.014, z0s_max=.317e-2
+ real(kind_phys), parameter    :: charnock = 0.018_kind_phys,   & !as in sfc_diff
+                                  z0s_max  = .317e-2_kind_phys, & !as in sfc_diff
+                                  vis      = 1.4e-5_kind_phys     !as in sfc_diff
 
- !z0           = 0.01 * z0rl  !already converted to meters in the wrapper
- z0           = z0rl
- z0max        = max(1.0e-6_kind_phys, min(z0,z1))
- ustar        = sqrt(grav * z0 / charnock)
  wind10m      = wspd*log(ten/1e-4_kind_phys)/log(z1/1e-4_kind_phys)
  !wind10m      = sqrt(u10m*u10m+v10m*v10m)
  !
- if (sfc_z0_type >= 0) then
-    if (sfc_z0_type == 0) then
-       z0 = (charnock / grav) * ustar * ustar
+if (sfc_z0_type == 0 .or. sfc_z0_type == -1) then
+   ! -1 reaches here when wave model z0 is not usable or over lake or partial ice
+   ! (sfc_diff uses z0=1e-6) at lake/ice points with valid z0rl_wav; Charnock is used here
+   ! same as in sfc_diff, floor value of 0.05 matches CORE routine
+   z0 = 0.11_kind_phys*vis/max(ustar,0.05_kind_phys)+(charnock / grav) * ustar * ustar
+   ! mbek -- toga-coare flux algorithm
+   !               z0 = (charnock / g) * ustar*ustar +  arnu/ustar
+   !  new implementation of z0
+   !               cc = ustar * z0 / rnu
+   !               pp = cc / (1. + cc)
+   !               ff = g * arnu / (charnock * ustar ** 3)
+   !               z0 = arnu / (ustar * ff ** pp)
 
-       ! mbek -- toga-coare flux algorithm
-       !               z0 = (charnock / g) * ustar*ustar +  arnu/ustar
-       !  new implementation of z0
-       !               cc = ustar * z0 / rnu
-       !               pp = cc / (1. + cc)
-       !               ff = g * arnu / (charnock * ustar ** 3)
-       !               z0 = arnu / (ustar * ff ** pp)
+   if (redrag) then
+      !z0rl = 100.0 * max(min(z0, z0s_max), 1.e-7)
+      z0rl = max(min(z0, z0s_max), 1.e-7_kind_phys)
+   else
+      !z0rl = 100.0 * max(min(z0,.1), 1.e-7)
+      z0rl = max(min(z0,.1_kind_phys), 1.e-7_kind_phys)
+   endif
 
-       if (redrag) then
-          !z0rl = 100.0 * max(min(z0, z0s_max), 1.e-7)
-          z0rl = max(min(z0, z0s_max), 1.e-7_kind_phys)
-       else
-          !z0rl = 100.0 * max(min(z0,.1), 1.e-7)
-          z0rl = max(min(z0,.1_kind_phys), 1.e-7_kind_phys)
-       endif
-
-    elseif (sfc_z0_type == 6) then   ! wang
-       call znot_m_v6(wind10m, z0)  ! wind, m/s, z0, m
-       !z0rl = 100.0 * z0          ! cm
-    elseif (sfc_z0_type == 7) then   ! wang
-       call znot_m_v7(wind10m, z0)  ! wind, m/s, z0, m
-       !z0rl = 100.0 * z0          ! cm
-    else
-       z0rl = 1.0e-6_kind_phys
-    endif
-
- endif
+elseif (sfc_z0_type == 6) then   ! wang
+   call znot_m_v6(wind10m, z0)  ! wind, m/s, z0, m
+   !z0rl = 100.0 * z0          ! cm
+   z0rl = z0
+elseif (sfc_z0_type == 7) then   ! wang
+   call znot_m_v7(wind10m, z0)  ! wind, m/s, z0, m
+   !z0rl = 100.0 * z0          ! cm
+   z0rl = z0
+else
+   z0rl = 1.0e-6_kind_phys
+endif
 
  end subroutine gfs_z0_wat
 !--------------------------------------------------------------------
