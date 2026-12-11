@@ -403,7 +403,7 @@
 
 #if (defined(mpas))
  !convert character control flag to integer
- if (trim(flagc_lsm) .eq. 'sf_noaa') then
+ if (trim(flagc_lsm) .eq. 'sf_noah') then
     flag_lsm = 1
  elseif(trim(flagc_lsm) .eq. 'sf_noahmp') then
     flag_lsm = 2
